@@ -1,0 +1,1163 @@
+<!doctype html>
+<html lang="ru" class="h-full bg-slate-50 dark:bg-slate-950">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Garden Admin</title>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://api.fontshare.com/v2/css?f[]=general-sans@400,500,600,700&f[]=boska@700&display=swap">
+  <link rel="stylesheet" href="style.css">
+
+  <style>
+    [x-cloak] { display: none !important; }
+  </style>
+
+  <script>
+    window.tailwind = window.tailwind || {};
+    window.tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            moss: {
+              500: '#437a22',
+              400: '#6daa45'
+            }
+          },
+          boxShadow: {
+            panel: '0 18px 45px -20px rgba(15, 23, 42, 0.35)'
+          }
+        }
+      }
+    };
+  </script>
+
+
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Alpine -->
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+
+  <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/luxon@3.5.0/build/global/luxon.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/chartjs-adapter-luxon@1.3.1/dist/chartjs-adapter-luxon.umd.min.js"></script>
+  <script defer src="https://unpkg.com/lucide@latest"></script>
+  <script defer src="chart.js"></script>
+  <script>
+    document.addEventListener('alpine:init', () => {
+    const API = '/api'
+
+    const EVENT_META = {
+      planted: { icon: '🌱', label: 'Посев', color: '#437a22' },
+      watered: { icon: '💧', label: 'Полив', color: '#006494' },
+      repotted: { icon: '🪴', label: 'Пересадка', color: '#d19900' },
+      sprouted: { icon: '🌿', label: 'Всходы', color: '#6daa45' },
+      bloomed: { icon: '🌸', label: 'Цветение', color: '#a13544' },
+      died: { icon: '💀', label: 'Гибель', color: '#7a7974' },
+      note: { icon: '📝', label: 'Заметка', color: '#7a39bb' },
+    }
+
+    Alpine.store('toast', {
+      items: [],
+      show(message, type = 'info') {
+        const id = Date.now() + Math.random()
+        this.items.push({ id, message, type })
+
+        setTimeout(() => {
+          this.items = this.items.filter(t => t.id !== id)
+        }, 3500)
+      }
+    })
+
+    Alpine.store('garden', {
+      plants: [],
+      groups: [],
+      events: [],
+      selectedGroupId: null,
+      searchQuery: '',
+      activePlant: null,
+      activePlantEvents: [],
+      loading: false,
+      activeTab: 'plants',
+      darkMode: false,
+
+      eventForm: {
+        type: 'planted',
+        date: new Date().toISOString().slice(0, 10),
+        note: ''
+      },
+
+      groupForm: {
+        id: null,
+        name: '',
+        color: '#4f98a3',
+        description: ''
+      },
+
+      editingGroup: false,
+      chartMode: 'plant',
+      chartPlantIds: [],
+      chartGroupId: null,
+      chartFrom: '',
+      chartTo: '',
+
+      async init() {
+        try {
+          this.darkMode = false
+          document.documentElement.classList.toggle('dark', this.darkMode)
+
+          await Promise.all([
+            this.loadPlants(),
+            this.loadGroups()
+          ])
+        } catch (e) {
+          console.error(e)
+        }
+      },
+
+      toggleTheme() {
+        this.darkMode = !this.darkMode
+        document.documentElement.classList.toggle('dark', this.darkMode)
+      },
+
+      async fetch(url, opts = {}) {
+        const res = await fetch(API + url, opts);
+
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          const message =
+            err?.detail
+              ? (Array.isArray(err.detail)
+                  ? err.detail.map(x => `${x.loc?.join('.')}: ${x.msg}`).join('; ')
+                  : err.detail)
+              : res.statusText;
+
+          throw new Error(message || 'Request failed');
+        }
+
+        return res.json();
+      },
+
+      async loadPlants() {
+        this.loading = true
+        try {
+          this.plants = await this.fetch('/plants')
+        } finally {
+          this.loading = false
+        }
+      },
+
+      async loadGroups() {
+        this.groups = await this.fetch('/groups')
+      },
+
+      get filteredPlants() {
+        let list = Array.isArray(this.plants) ? this.plants : []
+
+        if (this.selectedGroupId) {
+          const gid = Number(this.selectedGroupId)
+          list = list.filter(p => Array.isArray(p.group_ids) && p.group_ids.includes(gid))
+        }
+
+        if (this.searchQuery) {
+          const q = this.searchQuery.toLowerCase()
+          list = list.filter(p =>
+            (p.displayname || p.name || '').toLowerCase().includes(q)
+          )
+        }
+
+        return list
+      },
+
+      async openPlant(id) {
+        try {
+          const data = await this.fetch(`/plants/${id}`)
+          this.activePlant = data
+          this.activePlantEvents = Array.isArray(data.events) ? data.events : []
+          this.eventForm = {
+            type: 'planted',
+            date: new Date().toISOString().slice(0, 10),
+            note: ''
+          }
+        } catch (e) {
+          console.error(e)
+        }
+      },
+
+      closePlant() {
+        this.activePlant = null
+        this.activePlantEvents = []
+      },
+
+      async updatePlant(id, body) {
+        const updated = await this.fetch(`/plants/${id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body)
+        })
+
+        const idx = this.plants.findIndex(p => p.id === id)
+        if (idx >= 0) {
+          this.plants[idx] = { ...this.plants[idx], ...updated }
+        }
+
+        if (this.activePlant && this.activePlant.id === id) {
+          Object.assign(this.activePlant, updated)
+        }
+
+        Alpine.store('toast').show('Растение обновлено', 'success')
+      },
+
+      async deletePlant(id) {
+        if (!confirm('Удалить растение?')) return
+
+        await this.fetch(`/plants/${id}`, { method: 'DELETE' })
+        this.plants = this.plants.filter(p => p.id !== id)
+        this.closePlant()
+        Alpine.store('toast').show('Растение удалено', 'success')
+      },
+
+      async uploadCSV(file) {
+        if (!file) return
+
+        const fd = new FormData()
+        fd.append('file', file)
+
+        this.loading = true
+        try {
+          const result = await this.fetch('/upload', {
+            method: 'POST',
+            body: fd
+          })
+
+          Alpine.store('toast').show(result?.imported || 'CSV загружен', 'success')
+
+          await Promise.all([
+            this.loadPlants(),
+            this.loadGroups()
+          ])
+        } finally {
+          this.loading = false
+        }
+      },
+
+      async addEvent() {
+        if (!this.activePlant) return
+
+        const body = {
+          plantid: this.activePlant.id,
+          type: this.eventForm.type,
+          date: this.eventForm.date,
+          note: this.eventForm.note || null
+        }
+
+        const ev = await this.fetch('/events', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body)
+        })
+
+        this.activePlantEvents.unshift(ev)
+
+        if (ev.type === 'died') {
+          this.activePlant.isalive = false
+          const idx = this.plants.findIndex(p => p.id === this.activePlant.id)
+          if (idx >= 0) this.plants[idx].isalive = false
+        }
+
+        this.eventForm = {
+          type: 'planted',
+          date: new Date().toISOString().slice(0, 10),
+          note: ''
+        }
+
+        Alpine.store('toast').show('Событие добавлено', 'success')
+      },
+
+      async deleteEvent(eventId) {
+        await this.fetch(`/events/${eventId}`, { method: 'DELETE' })
+        this.activePlantEvents = this.activePlantEvents.filter(e => e.id !== eventId)
+        Alpine.store('toast').show('Событие удалено', 'success')
+      },
+
+      resetGroupForm() {
+        this.groupForm = {
+          id: null,
+          name: '',
+          color: '#4f98a3',
+          description: ''
+        }
+        this.editingGroup = false
+      },
+
+      editGroup(g) {
+        this.groupForm = {
+          id: g.id,
+          name: g.name || '',
+          color: g.color || '#4f98a3',
+          description: g.description || ''
+        }
+        this.editingGroup = true
+      },
+
+      async saveGroup() {
+        if (!this.groupForm.name.trim()) return
+
+        if (this.groupForm.id) {
+          await this.fetch(`/groups/${this.groupForm.id}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              name: this.groupForm.name,
+              color: this.groupForm.color,
+              description: this.groupForm.description || null
+            })
+          })
+        } else {
+          await this.fetch('/groups', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              name: this.groupForm.name,
+              color: this.groupForm.color,
+              description: this.groupForm.description || null
+            })
+          })
+        }
+
+        this.resetGroupForm()
+        await this.loadGroups()
+        Alpine.store('toast').show('Группа сохранена', 'success')
+      },
+
+      async deleteGroup(id) {
+        if (!confirm('Удалить группу?')) return
+
+        await this.fetch(`/groups/${id}`, { method: 'DELETE' })
+
+        await Promise.all([
+          this.loadGroups(),
+          this.loadPlants()
+        ])
+
+        Alpine.store('toast').show('Группа удалена', 'success')
+      },
+
+      async assignGroup(plantId, groupId) {
+        const updated = await this.fetch('/plants/' + plantId + '/groups', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            group_id: Number(groupId),
+          }),
+        });
+
+        if (this.activePlant && this.activePlant.id === plantId) {
+          this.activePlant.group_ids = updated.group_ids;
+        }
+
+        const idx = this.plants.findIndex(p => p.id === plantId);
+        if (idx >= 0) {
+          this.plants[idx].group_ids = updated.group_ids;
+        }
+      },
+
+      async removeGroup(plantId, groupId) {
+        const updated = await this.fetch(`/plants/${plantId}/groups/${groupId}`, {
+          method: 'DELETE'
+        })
+
+        if (this.activePlant && this.activePlant.id === plantId) {
+          this.activePlant.group_ids = updated.group_ids
+        }
+
+        const idx = this.plants.findIndex(p => p.id === plantId)
+        if (idx >= 0) this.plants[idx].group_ids = updated.group_ids
+      },
+
+      async loadChartData() {
+        const params = new URLSearchParams()
+
+        for (const id of this.chartPlantIds) {
+          params.append('plantids', id)
+        }
+
+        if (this.chartGroupId) params.set('groupid', this.chartGroupId)
+        if (this.chartFrom) params.set('from', this.chartFrom)
+        if (this.chartTo) params.set('to', this.chartTo)
+
+        const data = await this.fetch(`/chart?${params.toString()}`)
+
+        if (window.gardenChart && typeof window.gardenChart.update === 'function') {
+          window.gardenChart.update(data, this.chartMode)
+        }
+      },
+
+      groupName(id) {
+        const g = this.groups.find(g => g.id === id)
+        return g ? g.name : 'Без группы'
+      },
+
+      groupColor(id) {
+        const g = this.groups.find(g => g.id === id)
+        return g ? g.color : '#94a3b8'
+      },
+
+      eventMeta(type) {
+        return EVENT_META[type] || EVENT_META.note
+      },
+
+      lastEvent(plant) {
+        if (!plant.events || !plant.events.length) return null
+        return plant.events[0]
+      },
+
+      formatDate(iso) {
+        if (!iso) return ''
+        const d = new Date(`${iso}T00:00:00`)
+        return d.toLocaleDateString('ru-RU', {
+          day: '2-digit',
+          month: '2-digit',
+          year: 'numeric'
+        })
+      }
+    })
+  })
+  </script>
+
+  <script defer src="app.js"></script>
+</head>
+<body class="min-h-full bg-slate-50 text-slate-800 antialiased dark:bg-slate-950 dark:text-slate-100">
+  <div
+    x-data="{ dragOver: false }"
+    x-init="$store.garden.init().then(() => {
+      $nextTick(() => {
+        if (window.gardenChart && typeof window.gardenChart.init === 'function') {
+          window.gardenChart.init('garden-chart')
+          $store.garden.loadChartData().catch(() => {})
+        }
+        if (window.lucide && typeof window.lucide.createIcons === 'function') {
+          window.lucide.createIcons()
+        }
+      })
+    })"
+    @keydown.escape.window="$store.garden.closePlant()"
+    class="min-h-screen"
+  >
+    <header class="border-b border-slate-200 bg-white/85 backdrop-blur dark:border-slate-800 dark:bg-slate-900/85">
+      <div class="mx-auto flex max-w-7xl flex-col gap-6 px-4 py-5 sm:px-6 lg:px-8">
+        <div class="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+          <div class="space-y-2">
+            <div class="inline-flex items-center gap-2 rounded-full border border-moss-500/20 bg-moss-500/10 px-3 py-1 text-xs font-semibold uppercase tracking-[0.24em] text-moss-500 dark:border-moss-400/30 dark:bg-moss-400/10 dark:text-moss-400">
+              <span>Garden Admin</span>
+            </div>
+            <div>
+              <h1 class="font-heading text-4xl leading-tight sm:text-5xl">Домашний сад под контролем</h1>
+              <p class="mt-2 max-w-3xl text-sm text-slate-600 dark:text-slate-300 sm:text-base">
+                Загружайте CSV, отслеживайте уход, ведите хронологию событий и смотрите, как развивается каждый зелёный питомец.
+              </p>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-3 self-start">
+            <button
+              type="button"
+              @click="$store.garden.toggleTheme()"
+              class="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 shadow-sm hover:border-moss-500 hover:text-moss-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-moss-400 dark:hover:text-moss-400"
+            >
+              <span class="text-base" x-text="$store.garden.darkMode ? '☀️' : '🌙'"></span>
+              <span x-text="$store.garden.darkMode ? 'Светлая тема' : 'Тёмная тема'"></span>
+            </button>
+          </div>
+        </div>
+
+        <section
+          class="drop-zone rounded-3xl border border-slate-200 bg-slate-50/80 p-5 dark:border-slate-700 dark:bg-slate-900/60"
+          :class="dragOver ? 'drag-over' : ''"
+          @dragover.prevent="dragOver = true"
+          @dragleave.prevent="dragOver = false"
+          @drop.prevent="dragOver = false; $store.garden.uploadCSV($event.dataTransfer.files[0])"
+        >
+          <div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+            <div class="space-y-2">
+              <div class="flex items-center gap-2 text-lg font-semibold text-slate-900 dark:text-slate-50">
+                <i data-lucide="upload-cloud" class="h-5 w-5 text-moss-500 dark:text-moss-400"></i>
+                <span>Импорт растений из CSV</span>
+              </div>
+              <p class="max-w-2xl text-sm text-slate-600 dark:text-slate-300">
+                Перетащите файл сюда или выберите вручную. Поддерживаются оба формата: зелень (`культура`) и суккуленты (`группа`, `вид`).
+              </p>
+            </div>
+
+            <div class="flex flex-col gap-3 sm:flex-row sm:items-center">
+              <input
+                x-ref="uploadInput"
+                type="file"
+                accept=".csv,text/csv"
+                class="hidden"
+                @change="$store.garden.uploadCSV($event.target.files[0]); $event.target.value = ''"
+              >
+              <button
+                type="button"
+                @click="$refs.uploadInput.click()"
+                class="inline-flex items-center justify-center gap-2 rounded-2xl bg-moss-500 px-5 py-3 text-sm font-semibold text-white shadow-sm hover:bg-moss-400"
+              >
+                <i data-lucide="file-plus-2" class="h-4 w-4"></i>
+                <span>Выбрать CSV</span>
+              </button>
+              <div class="rounded-2xl border border-slate-200 bg-white px-4 py-3 text-xs text-slate-500 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-400">
+                <div>Примеры: <code>data/samples/greens.csv</code>, <code>data/samples/succulents.csv</code></div>
+                <div x-show="$store.garden.loading" class="mt-1 font-medium text-moss-500 dark:text-moss-400">Загрузка…</div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </header>
+
+    <main class="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8">
+      <nav class="sticky top-4 z-20 mb-6 rounded-2xl border border-slate-200 bg-white/90 p-2 shadow-sm backdrop-blur dark:border-slate-800 dark:bg-slate-900/90">
+        <div class="grid grid-cols-3 gap-2">
+          <button
+            type="button"
+            @click="$store.garden.activeTab = 'plants'"
+            class="inline-flex items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold"
+            :class="$store.garden.activeTab === 'plants' ? 'bg-moss-500 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'"
+          >
+            <i data-lucide="sprout" class="h-4 w-4"></i>
+            <span>Растения</span>
+          </button>
+          <button
+            type="button"
+            @click="$store.garden.activeTab = 'chart'; $nextTick(() => { if (!window.gardenChart.instance) window.gardenChart.init('garden-chart'); $store.garden.loadChartData().catch(() => {}); })"
+            class="inline-flex items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold"
+            :class="$store.garden.activeTab === 'chart' ? 'bg-moss-500 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'"
+          >
+            <i data-lucide="chart-scatter" class="h-4 w-4"></i>
+            <span>График</span>
+          </button>
+          <button
+            type="button"
+            @click="$store.garden.activeTab = 'groups'"
+            class="inline-flex items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold"
+            :class="$store.garden.activeTab === 'groups' ? 'bg-moss-500 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'"
+          >
+            <i data-lucide="tags" class="h-4 w-4"></i>
+            <span>Группы</span>
+          </button>
+        </div>
+      </nav>
+
+      <section x-show="$store.garden.activeTab === 'plants'" x-cloak class="space-y-6">
+        <div class="grid gap-4 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 lg:grid-cols-[minmax(0,1.5fr)_minmax(240px,0.8fr)]">
+          <label class="space-y-2">
+            <span class="text-sm font-semibold text-slate-700 dark:text-slate-200">Поиск по имени</span>
+            <input
+              type="search"
+              x-model.debounce.200ms="$store.garden.searchQuery"
+              placeholder="Например, Базилик или Sedum"
+              class="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none ring-0 placeholder:text-slate-400 focus:border-moss-500 dark:border-slate-700 dark:bg-slate-950 dark:placeholder:text-slate-500"
+            >
+          </label>
+
+          <label class="space-y-2">
+            <span class="text-sm font-semibold text-slate-700 dark:text-slate-200">Фильтр по группе</span>
+            <select
+              x-model="$store.garden.selectedGroupId"
+              class="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:border-moss-500 dark:border-slate-700 dark:bg-slate-950"
+            >
+              <option value="">Все группы</option>
+              <template x-for="group in $store.garden.groups" :key="group.id">
+                <option :value="group.id" x-text="group.name"></option>
+              </template>
+            </select>
+          </label>
+        </div>
+
+        <div x-show="$store.garden.loading" class="grid gap-5 sm:grid-cols-2 xl:grid-cols-3" x-cloak>
+          <template x-for="i in 6" :key="i">
+            <div class="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+              <div class="skeleton mb-4 h-6 w-2/3"></div>
+              <div class="skeleton mb-3 h-4 w-1/2"></div>
+              <div class="skeleton mb-2 h-4 w-full"></div>
+              <div class="skeleton mb-2 h-4 w-5/6"></div>
+              <div class="mt-4 flex gap-2">
+                <div class="skeleton h-7 w-20 rounded-full"></div>
+                <div class="skeleton h-7 w-16 rounded-full"></div>
+              </div>
+            </div>
+          </template>
+        </div>
+
+        <div
+          x-show="!$store.garden.loading && $store.garden.filteredPlants.length === 0"
+          x-cloak
+          class="rounded-3xl border border-dashed border-slate-300 bg-slate-50 px-6 py-16 text-center dark:border-slate-700 dark:bg-slate-900"
+        >
+          <div class="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-moss-500/10 text-moss-500 dark:bg-moss-400/10 dark:text-moss-400">
+            <i data-lucide="leaf" class="h-7 w-7"></i>
+          </div>
+          <h2 class="text-xl font-semibold">Пока нет растений</h2>
+          <p class="mt-2 text-sm text-slate-600 dark:text-slate-300">
+            Загрузите CSV или снимите фильтры, чтобы увидеть карточки растений.
+          </p>
+        </div>
+
+        <div x-show="!$store.garden.loading && $store.garden.filteredPlants.length > 0" class="grid gap-5 sm:grid-cols-2 xl:grid-cols-3" x-cloak>
+          <template x-for="plant in $store.garden.filteredPlants" :key="plant.id">
+            <article
+              class="plant-card cursor-pointer rounded-3xl border border-slate-200 bg-white p-5 shadow-sm hover:border-moss-500/50 dark:border-slate-800 dark:bg-slate-900"
+              @click="$store.garden.openPlant(plant.id)"
+            >
+              <div class="mb-4 flex items-start justify-between gap-3">
+                <div>
+                  <h2 class="text-lg font-semibold text-slate-900 dark:text-slate-50" x-text="plant.display_name || plant.name"></h2>
+                  <p class="mt-1 text-sm text-slate-500 dark:text-slate-400" x-text="plant.display_name ? plant.name : 'Оригинальное имя из CSV'"></p>
+                </div>
+                <span
+                  class="inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold"
+                  :class="plant.is_alive ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300' : 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200'"
+                  x-text="plant.is_alive ? 'Жив' : 'Погиб'"
+                ></span>
+              </div>
+
+              <div class="space-y-2 text-sm text-slate-600 dark:text-slate-300">
+                <template x-for="entry in Object.entries(plant.care_info || {}).slice(0, 3)" :key="entry[0]">
+                  <div class="grid grid-cols-[110px_minmax(0,1fr)] gap-3">
+                    <span class="font-medium text-slate-500 dark:text-slate-400" x-text="entry[0]"></span>
+                    <span class="truncate" :title="entry[1]" x-text="entry[1]"></span>
+                  </div>
+                </template>
+              </div>
+
+              <div class="mt-5 flex flex-wrap gap-2">
+                <template x-for="gid in (plant.group_ids || [])" :key="gid">
+                  <span
+                    class="inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold text-white"
+                    :style="`background:${$store.garden.groupColor(gid)}`"
+                    x-text="$store.garden.groupName(gid)"
+                  ></span>
+                </template>
+                <span x-show="!(plant.group_ids || []).length" class="rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                  Без группы
+                </span>
+              </div>
+
+              <div class="mt-5 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+                <span x-text="'Создано: ' + $store.garden.formatDate(plant.created_at.slice(0, 10))"></span>
+                <span class="font-medium text-moss-500 dark:text-moss-400">Открыть карточку →</span>
+              </div>
+            </article>
+          </template>
+        </div>
+      </section>
+
+      <section x-show="$store.garden.activeTab === 'chart'" x-cloak class="space-y-6">
+        <div class="grid gap-4 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 lg:grid-cols-2 xl:grid-cols-5">
+          <label class="space-y-2 xl:col-span-1">
+            <span class="text-sm font-semibold text-slate-700 dark:text-slate-200">Режим графика</span>
+            <select
+              x-model="$store.garden.chartMode"
+              @change="if ($store.garden.chartMode === 'group') { $store.garden.chartPlantIds = []; } $store.garden.loadChartData()"
+              class="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:border-moss-500 dark:border-slate-700 dark:bg-slate-950"
+            >
+              <option value="plant">По растениям</option>
+              <option value="group">По группам</option>
+            </select>
+          </label>
+
+          <label class="space-y-2 xl:col-span-2">
+            <span class="text-sm font-semibold text-slate-700 dark:text-slate-200">Растения</span>
+            <select
+              multiple
+              x-model="$store.garden.chartPlantIds"
+              @change="$store.garden.loadChartData()"
+              :disabled="$store.garden.chartMode === 'group'"
+              class="min-h-40 w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:border-moss-500 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-950"
+            >
+              <template x-for="plant in $store.garden.plants" :key="plant.id">
+                <option :value="plant.id" x-text="plant.display_name || plant.name"></option>
+              </template>
+            </select>
+          </label>
+
+          <label class="space-y-2">
+            <span class="text-sm font-semibold text-slate-700 dark:text-slate-200">Группа</span>
+            <select
+              x-model="$store.garden.chartGroupId"
+              @change="$store.garden.loadChartData()"
+              class="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:border-moss-500 dark:border-slate-700 dark:bg-slate-950"
+            >
+              <option value="">Все группы</option>
+              <template x-for="group in $store.garden.groups" :key="group.id">
+                <option :value="group.id" x-text="group.name"></option>
+              </template>
+            </select>
+          </label>
+
+          <div class="grid gap-4 sm:grid-cols-2 xl:col-span-5 xl:grid-cols-[repeat(2,minmax(0,220px))_auto] xl:items-end">
+            <label class="space-y-2">
+              <span class="text-sm font-semibold text-slate-700 dark:text-slate-200">Дата от</span>
+              <input
+                type="date"
+                x-model="$store.garden.chartFrom"
+                @change="$store.garden.loadChartData()"
+                class="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:border-moss-500 dark:border-slate-700 dark:bg-slate-950"
+              >
+            </label>
+            <label class="space-y-2">
+              <span class="text-sm font-semibold text-slate-700 dark:text-slate-200">Дата до</span>
+              <input
+                type="date"
+                x-model="$store.garden.chartTo"
+                @change="$store.garden.loadChartData()"
+                class="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:border-moss-500 dark:border-slate-700 dark:bg-slate-950"
+              >
+            </label>
+            <div class="flex gap-3">
+              <button
+                type="button"
+                @click="$store.garden.loadChartData()"
+                class="inline-flex items-center justify-center gap-2 rounded-2xl bg-moss-500 px-5 py-3 text-sm font-semibold text-white hover:bg-moss-400"
+              >
+                <i data-lucide="refresh-cw" class="h-4 w-4"></i>
+                <span>Обновить</span>
+              </button>
+              <button
+                type="button"
+                @click="$store.garden.chartPlantIds = []; $store.garden.chartGroupId = ''; $store.garden.chartFrom = ''; $store.garden.chartTo = ''; $store.garden.loadChartData()"
+                class="inline-flex items-center justify-center rounded-2xl border border-slate-200 px-5 py-3 text-sm font-semibold text-slate-700 hover:border-moss-500 hover:text-moss-600 dark:border-slate-700 dark:text-slate-200 dark:hover:border-moss-400 dark:hover:text-moss-400"
+              >
+                Сбросить
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <div class="mb-4 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+              <h2 class="text-xl font-semibold">Хронология событий</h2>
+              <p class="mt-1 text-sm text-slate-600 dark:text-slate-300">
+                Точки показывают события ухода и развития. Выберите растения или группу, чтобы сфокусировать график.
+              </p>
+            </div>
+            <p class="text-xs text-slate-500 dark:text-slate-400">
+              Цвет точки соответствует типу события: посев, полив, пересадка, всходы, цветение, гибель, заметка.
+            </p>
+          </div>
+          <div class="relative h-[460px] overflow-hidden rounded-2xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-950">
+            <canvas id="garden-chart"></canvas>
+          </div>
+        </div>
+      </section>
+
+      <section x-show="$store.garden.activeTab === 'groups'" x-cloak class="grid gap-6 xl:grid-cols-[minmax(0,1.2fr)_minmax(320px,0.8fr)]">
+        <div class="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <div class="mb-5 flex items-center justify-between gap-4">
+            <div>
+              <h2 class="text-xl font-semibold">Список групп</h2>
+              <p class="mt-1 text-sm text-slate-600 dark:text-slate-300">
+                Используйте группы для быстрого фильтра, организации растений и агрегации на графике.
+              </p>
+            </div>
+            <span class="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300" x-text="$store.garden.groups.length + ' шт.'"></span>
+          </div>
+
+          <div x-show="$store.garden.groups.length === 0" x-cloak class="rounded-2xl border border-dashed border-slate-300 px-5 py-10 text-center text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">
+            Групп пока нет — создайте первую справа.
+          </div>
+
+          <div class="space-y-3" x-show="$store.garden.groups.length > 0" x-cloak>
+            <template x-for="group in $store.garden.groups" :key="group.id">
+              <article class="rounded-2xl border border-slate-200 p-4 dark:border-slate-800">
+                <div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                  <div class="min-w-0 space-y-2">
+                    <div class="flex items-center gap-3">
+                      <span class="h-4 w-4 shrink-0 rounded-full border border-white/50 shadow-sm" :style="`background:${group.color}`"></span>
+                      <h3 class="truncate text-base font-semibold" x-text="group.name"></h3>
+                    </div>
+                    <p class="text-sm text-slate-600 dark:text-slate-300" x-text="group.description || 'Без описания'"></p>
+                    <p class="text-xs text-slate-500 dark:text-slate-400" x-text="$store.garden.plants.filter(p => (p.group_ids || []).includes(group.id)).length + ' растений в группе'"></p>
+                  </div>
+                  <div class="flex shrink-0 gap-2">
+                    <button
+                      type="button"
+                      @click="$store.garden.editGroup(group)"
+                      class="rounded-xl border border-slate-200 px-3 py-2 text-sm font-medium text-slate-700 hover:border-moss-500 hover:text-moss-600 dark:border-slate-700 dark:text-slate-200 dark:hover:border-moss-400 dark:hover:text-moss-400"
+                    >
+                      Изменить
+                    </button>
+                    <button
+                      type="button"
+                      @click="$store.garden.deleteGroup(group.id)"
+                      class="rounded-xl border border-rose-200 px-3 py-2 text-sm font-medium text-rose-600 hover:bg-rose-50 dark:border-rose-900/40 dark:text-rose-300 dark:hover:bg-rose-950/30"
+                    >
+                      Удалить
+                    </button>
+                  </div>
+                </div>
+              </article>
+            </template>
+          </div>
+        </div>
+
+        <aside class="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <div class="mb-5">
+            <h2 class="text-xl font-semibold" x-text="$store.garden.editingGroup ? 'Редактировать группу' : 'Новая группа'"></h2>
+            <p class="mt-1 text-sm text-slate-600 dark:text-slate-300">
+              Задайте название, цвет метки и краткое описание. Цвет будет использоваться в бейджах.
+            </p>
+          </div>
+
+          <form class="space-y-4" @submit.prevent="$store.garden.saveGroup()">
+            <label class="block space-y-2">
+              <span class="text-sm font-semibold text-slate-700 dark:text-slate-200">Название</span>
+              <input
+                type="text"
+                x-model="$store.garden.groupForm.name"
+                required
+                placeholder="Например, Пищевые"
+                class="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:border-moss-500 dark:border-slate-700 dark:bg-slate-950"
+              >
+            </label>
+
+            <div class="space-y-2">
+              <span class="text-sm font-semibold text-slate-700 dark:text-slate-200">Цвет</span>
+              <div class="flex items-center gap-3">
+                <input
+                  type="color"
+                  x-model="$store.garden.groupForm.color"
+                  class="h-12 w-16 rounded-xl border border-slate-200 bg-transparent p-1 dark:border-slate-700"
+                >
+                <input
+                  type="text"
+                  x-model="$store.garden.groupForm.color"
+                  placeholder="#4f98a3"
+                  class="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:border-moss-500 dark:border-slate-700 dark:bg-slate-950"
+                >
+              </div>
+            </div>
+
+            <label class="block space-y-2">
+              <span class="text-sm font-semibold text-slate-700 dark:text-slate-200">Описание</span>
+              <textarea
+                x-model="$store.garden.groupForm.description"
+                rows="4"
+                placeholder="Для каких растений и зачем используется эта группа"
+                class="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:border-moss-500 dark:border-slate-700 dark:bg-slate-950"
+              ></textarea>
+            </label>
+
+            <div class="flex flex-wrap gap-3 pt-2">
+              <button type="submit" class="inline-flex items-center justify-center rounded-2xl bg-moss-500 px-5 py-3 text-sm font-semibold text-white hover:bg-moss-400">
+                <span x-text="$store.garden.editingGroup ? 'Сохранить изменения' : 'Создать группу'"></span>
+              </button>
+              <button
+                type="button"
+                @click="$store.garden.resetGroupForm()"
+                class="inline-flex items-center justify-center rounded-2xl border border-slate-200 px-5 py-3 text-sm font-semibold text-slate-700 hover:border-moss-500 hover:text-moss-600 dark:border-slate-700 dark:text-slate-200 dark:hover:border-moss-400 dark:hover:text-moss-400"
+              >
+                Сбросить
+              </button>
+            </div>
+          </form>
+        </aside>
+      </section>
+    </main>
+
+    <div
+      x-show="$store.garden.activePlant"
+      x-cloak
+      class="fixed inset-0 z-40 overflow-y-auto"
+      aria-modal="true"
+      role="dialog"
+    >
+      <div class="modal-backdrop fixed inset-0" @click="$store.garden.closePlant()"></div>
+      <div class="relative flex min-h-full items-start justify-center px-4 py-6 sm:px-6 lg:px-8">
+        <div
+          x-show="$store.garden.activePlant"
+          x-transition.opacity.scale
+          class="relative z-10 w-full max-w-5xl overflow-hidden rounded-[2rem] border border-slate-200 bg-white shadow-panel dark:border-slate-800 dark:bg-slate-900"
+          @click.stop
+        >
+          <template x-if="$store.garden.activePlant">
+            <div>
+              <div class="border-b border-slate-200 px-6 py-5 dark:border-slate-800 sm:px-8">
+                <div class="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
+                  <div class="space-y-4">
+                    <div>
+                      <div class="flex flex-wrap items-center gap-3">
+                        <h2 class="font-heading text-3xl" x-text="$store.garden.activePlant.display_name || $store.garden.activePlant.name"></h2>
+                        <span
+                          class="inline-flex items-center rounded-full px-3 py-1 text-xs font-semibold"
+                          :class="$store.garden.activePlant.is_alive ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300' : 'bg-slate-200 text-slate-700 dark:bg-slate-700 dark:text-slate-200'"
+                          x-text="$store.garden.activePlant.is_alive ? 'Жив' : 'Погиб'"
+                        ></span>
+                      </div>
+                      <p class="mt-2 text-sm text-slate-500 dark:text-slate-400">
+                        Базовое имя: <span x-text="$store.garden.activePlant.name"></span>
+                      </p>
+                    </div>
+
+                    <div class="flex flex-wrap gap-2">
+                      <template x-for="gid in ($store.garden.activePlant.group_ids || [])" :key="gid">
+                        <button
+                          type="button"
+                          class="inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-semibold text-white"
+                          :style="`background:${$store.garden.groupColor(gid)}`"
+                          @click="$store.garden.removeGroup($store.garden.activePlant.id, gid)"
+                        >
+                          <span x-text="$store.garden.groupName(gid)"></span>
+                          <span>×</span>
+                        </button>
+                      </template>
+                      <span x-show="!($store.garden.activePlant.group_ids || []).length" class="rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                        Группы не назначены
+                      </span>
+                    </div>
+                  </div>
+
+                  <div class="flex flex-wrap gap-3 lg:justify-end">
+                    <button
+                      type="button"
+                      @click="$store.garden.updatePlant($store.garden.activePlant.id, { is_alive: !$store.garden.activePlant.is_alive })"
+                      class="rounded-2xl border border-slate-200 px-4 py-3 text-sm font-semibold text-slate-700 hover:border-moss-500 hover:text-moss-600 dark:border-slate-700 dark:text-slate-200 dark:hover:border-moss-400 dark:hover:text-moss-400"
+                    >
+                      <span x-text="$store.garden.activePlant.is_alive ? 'Отметить как погибшее' : 'Вернуть статус живого'"></span>
+                    </button>
+                    <button
+                      type="button"
+                      @click="$store.garden.deletePlant($store.garden.activePlant.id)"
+                      class="rounded-2xl border border-rose-200 px-4 py-3 text-sm font-semibold text-rose-600 hover:bg-rose-50 dark:border-rose-900/40 dark:text-rose-300 dark:hover:bg-rose-950/30"
+                    >
+                      Удалить растение
+                    </button>
+                    <button
+                      type="button"
+                      @click="$store.garden.closePlant()"
+                      class="inline-flex items-center justify-center rounded-2xl border border-slate-200 px-4 py-3 text-sm font-semibold text-slate-700 hover:border-moss-500 hover:text-moss-600 dark:border-slate-700 dark:text-slate-200 dark:hover:border-moss-400 dark:hover:text-moss-400"
+                    >
+                      Закрыть
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="grid gap-6 px-6 py-6 sm:px-8 xl:grid-cols-[minmax(0,1.1fr)_minmax(340px,0.9fr)]">
+                <div class="space-y-6">
+                  <section class="rounded-3xl border border-slate-200 p-5 dark:border-slate-800">
+                    <div class="mb-4 flex items-center justify-between gap-3">
+                      <div>
+                        <h3 class="text-lg font-semibold">Карточка растения</h3>
+                        <p class="mt-1 text-sm text-slate-600 dark:text-slate-300">
+                          Пользовательское имя и сведения по уходу, импортированные из CSV.
+                        </p>
+                      </div>
+                    </div>
+
+                    <div class="mb-5 grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
+                      <label class="space-y-2">
+                        <span class="text-sm font-semibold text-slate-700 dark:text-slate-200">Пользовательское имя</span>
+                        <input
+                          type="text"
+                          x-model="$store.garden.activePlant.display_name"
+                          :placeholder="$store.garden.activePlant.name"
+                          class="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:border-moss-500 dark:border-slate-700 dark:bg-slate-950"
+                        >
+                      </label>
+                      <button
+                        type="button"
+                        @click="$store.garden.updatePlant($store.garden.activePlant.id, { display_name: (($store.garden.activePlant.display_name || '').trim() || null) })"
+                        class="rounded-2xl bg-moss-500 px-5 py-3 text-sm font-semibold text-white hover:bg-moss-400"
+                      >
+                        Сохранить имя
+                      </button>
+                    </div>
+
+                    <div class="grid gap-4 md:grid-cols-2">
+                      <template x-for="entry in Object.entries($store.garden.activePlant.care_info || {})" :key="entry[0]">
+                        <div class="rounded-2xl bg-slate-50 p-4 dark:bg-slate-950">
+                          <p class="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500 dark:text-slate-400" x-text="entry[0]"></p>
+                          <p class="mt-2 text-sm leading-6 text-slate-700 dark:text-slate-200" x-text="entry[1]"></p>
+                        </div>
+                      </template>
+                      <div x-show="Object.keys($store.garden.activePlant.care_info || {}).length === 0" class="rounded-2xl border border-dashed border-slate-300 p-4 text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                        Дополнительная информация по уходу отсутствует.
+                      </div>
+                    </div>
+                  </section>
+
+                  <section class="rounded-3xl border border-slate-200 p-5 dark:border-slate-800">
+                    <div class="mb-4">
+                      <h3 class="text-lg font-semibold">Добавить событие</h3>
+                      <p class="mt-1 text-sm text-slate-600 dark:text-slate-300">
+                        Событие сразу появится в хронологии без перезагрузки страницы.
+                      </p>
+                    </div>
+
+                    <form class="space-y-4" @submit.prevent="$store.garden.addEvent()">
+                      <div class="grid gap-4 sm:grid-cols-2">
+                        <label class="space-y-2">
+                          <span class="text-sm font-semibold text-slate-700 dark:text-slate-200">Тип события</span>
+                          <select
+                            x-model="$store.garden.eventForm.type"
+                            class="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:border-moss-500 dark:border-slate-700 dark:bg-slate-950"
+                          >
+                            <option value="planted">Посев</option>
+                            <option value="watered">Полив</option>
+                            <option value="repotted">Пересадка</option>
+                            <option value="sprouted">Всходы</option>
+                            <option value="bloomed">Цветение</option>
+                            <option value="died">Гибель</option>
+                            <option value="note">Заметка</option>
+                          </select>
+                        </label>
+                        <label class="space-y-2">
+                          <span class="text-sm font-semibold text-slate-700 dark:text-slate-200">Дата</span>
+                          <input
+                            type="date"
+                            required
+                            x-model="$store.garden.eventForm.date"
+                            class="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:border-moss-500 dark:border-slate-700 dark:bg-slate-950"
+                          >
+                        </label>
+                      </div>
+
+                      <label class="block space-y-2">
+                        <span class="text-sm font-semibold text-slate-700 dark:text-slate-200">Заметка</span>
+                        <textarea
+                          x-model="$store.garden.eventForm.note"
+                          rows="3"
+                          placeholder="Например: 4 из 4 проросли"
+                          class="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:border-moss-500 dark:border-slate-700 dark:bg-slate-950"
+                        ></textarea>
+                      </label>
+
+                      <button
+                        type="submit"
+                        :disabled="!$store.garden.eventForm.date"
+                        class="inline-flex items-center justify-center rounded-2xl bg-moss-500 px-5 py-3 text-sm font-semibold text-white hover:bg-moss-400 disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        Сохранить событие
+                      </button>
+                    </form>
+                  </section>
+                </div>
+
+                <div class="space-y-6">
+                  <section class="rounded-3xl border border-slate-200 p-5 dark:border-slate-800" x-data="{ groupToAssign: '' }">
+                    <div class="mb-4">
+                      <h3 class="text-lg font-semibold">Группы растения</h3>
+                      <p class="mt-1 text-sm text-slate-600 dark:text-slate-300">
+                        У растения может быть несколько групп одновременно.
+                      </p>
+                    </div>
+
+                    <div class="flex flex-wrap gap-2">
+                      <template x-for="gid in ($store.garden.activePlant.group_ids || [])" :key="'assigned-' + gid">
+                        <button
+                          type="button"
+                          class="inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-semibold text-white"
+                          :style="`background:${$store.garden.groupColor(gid)}`"
+                          @click="$store.garden.removeGroup($store.garden.activePlant.id, gid)"
+                        >
+                          <span x-text="$store.garden.groupName(gid)"></span>
+                          <span>×</span>
+                        </button>
+                      </template>
+                    </div>
+
+                    <div class="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end">
+                      <label class="block w-full space-y-2">
+                        <span class="text-sm font-semibold text-slate-700 dark:text-slate-200">Добавить в группу</span>
+                        <select
+                          x-model="groupToAssign"
+                          class="w-full rounded-2xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:border-moss-500 dark:border-slate-700 dark:bg-slate-950"
+                        >
+                          <option value="">Выберите группу</option>
+                          <template x-for="group in $store.garden.groups.filter(g => !(($store.garden.activePlant.group_ids || []).includes(g.id)))" :key="group.id">
+                            <option :value="group.id" x-text="group.name"></option>
+                          </template>
+                        </select>
+                      </label>
+                      <button
+                        type="button"
+                        @click="if (groupToAssign) { $store.garden.assignGroup($store.garden.activePlant.id, Number(groupToAssign)); groupToAssign = ''; }"
+                        class="shrink-0 rounded-2xl bg-slate-900 px-5 py-3 text-sm font-semibold text-white hover:bg-slate-700 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-slate-300"
+                      >
+                        Добавить
+                      </button>
+                    </div>
+                  </section>
+
+                  <section class="rounded-3xl border border-slate-200 p-5 dark:border-slate-800">
+                    <div class="mb-4 flex items-center justify-between gap-3">
+                      <div>
+                        <h3 class="text-lg font-semibold">Хронология</h3>
+                        <p class="mt-1 text-sm text-slate-600 dark:text-slate-300">
+                          Все события по этому растению в обратном хронологическом порядке.
+                        </p>
+                      </div>
+                      <span class="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300" x-text="$store.garden.activePlantEvents.length + ' событий'"></span>
+                    </div>
+
+                    <div x-show="$store.garden.activePlantEvents.length === 0" x-cloak class="rounded-2xl border border-dashed border-slate-300 px-5 py-10 text-center text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                      Событий пока нет. Добавьте первое событие через форму выше.
+                    </div>
+
+                    <div class="space-y-4" x-show="$store.garden.activePlantEvents.length > 0" x-cloak>
+                      <template x-for="event in $store.garden.activePlantEvents" :key="event.id">
+                        <article class="timeline-item rounded-2xl border border-slate-200 p-4 dark:border-slate-800">
+                          <div class="flex items-start justify-between gap-4">
+                            <div class="space-y-2">
+                              <div class="flex flex-wrap items-center gap-2">
+                                <span class="inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs font-semibold" :class="'badge-' + event.type">
+                                  <span x-text="$store.garden.eventMeta(event.type).icon"></span>
+                                  <span x-text="$store.garden.eventMeta(event.type).label"></span>
+                                </span>
+                                <span class="text-xs font-medium text-slate-500 dark:text-slate-400" x-text="$store.garden.formatDate(event.date)"></span>
+                              </div>
+                              <p class="text-sm leading-6 text-slate-700 dark:text-slate-200" x-text="event.note || 'Без дополнительной заметки' "></p>
+                            </div>
+                            <button
+                              type="button"
+                              @click="$store.garden.deleteEvent(event.id)"
+                              class="rounded-xl border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-600 hover:bg-rose-50 dark:border-rose-900/40 dark:text-rose-300 dark:hover:bg-rose-950/30"
+                            >
+                              Удалить
+                            </button>
+                          </div>
+                        </article>
+                      </template>
+                    </div>
+                  </section>
+                </div>
+              </div>
+            </div>
+          </template>
+        </div>
+      </div>
+    </div>
+
+    <div class="pointer-events-none fixed right-4 top-4 z-50 flex w-full max-w-sm flex-col gap-3">
+      <template x-for="toast in $store.toast.items" :key="toast.id">
+        <div
+          class="toast-enter pointer-events-auto rounded-2xl border px-4 py-3 shadow-lg"
+          :class="toast.type === 'error'
+            ? 'border-rose-200 bg-white text-rose-700 dark:border-rose-900/40 dark:bg-slate-900 dark:text-rose-300'
+            : toast.type === 'success'
+              ? 'border-emerald-200 bg-white text-emerald-700 dark:border-emerald-900/40 dark:bg-slate-900 dark:text-emerald-300'
+              : 'border-slate-200 bg-white text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'"
+        >
+          <p class="text-sm font-medium" x-text="toast.message"></p>
+        </div>
+      </template>
+    </div>
+  </div>
+</body>
+</html>

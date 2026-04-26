@@ -1,0 +1,130 @@
+/* ── Garden Admin — Custom Styles ────────────────────────── */
+
+/* Theme variables */
+:root {
+  --c-primary: #437a22;
+  --c-primary-light: #6daa45;
+  --c-planted: #437a22;
+  --c-watered: #006494;
+  --c-repotted: #d19900;
+  --c-sprouted: #6daa45;
+  --c-bloomed: #a13544;
+  --c-died: #7a7974;
+  --c-note: #7a39bb;
+}
+
+/* Fonts */
+body {
+  font-family: 'General Sans', ui-sans-serif, system-ui, sans-serif;
+}
+
+h1, h2, h3, .font-heading {
+  font-family: 'Manrope', ui-serif, Georgia, serif;
+}
+
+/* Smooth transitions for theme toggle */
+*, *::before, *::after {
+  transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+}
+
+/* Drag-and-drop zone */
+.drop-zone {
+  border: 2px dashed #cbd5e1;
+  border-radius: 0.75rem;
+  transition: all 0.2s ease;
+}
+.drop-zone.drag-over {
+  border-color: var(--c-primary);
+  background-color: rgba(67, 122, 34, 0.05);
+}
+.dark .drop-zone {
+  border-color: #475569;
+}
+.dark .drop-zone.drag-over {
+  border-color: var(--c-primary-light);
+  background-color: rgba(109, 170, 69, 0.08);
+}
+
+/* Plant card hover */
+.plant-card {
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+.plant-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 25px -5px rgba(0,0,0,0.1);
+}
+
+/* Modal backdrop */
+.modal-backdrop {
+  background: rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(4px);
+}
+
+/* Timeline line */
+.timeline-item {
+  position: relative;
+  padding-left: 2rem;
+}
+.timeline-item::before {
+  content: '';
+  position: absolute;
+  left: 0.5rem;
+  top: 1.75rem;
+  bottom: -0.75rem;
+  width: 2px;
+  background: #e2e8f0;
+}
+.timeline-item:last-child::before {
+  display: none;
+}
+.dark .timeline-item::before {
+  background: #475569;
+}
+
+/* Event type badges */
+.badge-planted  { background: var(--c-planted);  color: white; }
+.badge-watered  { background: var(--c-watered);  color: white; }
+.badge-repotted { background: var(--c-repotted); color: white; }
+.badge-sprouted { background: var(--c-sprouted); color: white; }
+.badge-bloomed  { background: var(--c-bloomed);  color: white; }
+.badge-died     { background: var(--c-died);     color: white; }
+.badge-note     { background: var(--c-note);     color: white; }
+
+/* Toast notifications */
+.toast-enter {
+  animation: toastIn 0.3s ease-out;
+}
+.toast-leave {
+  animation: toastOut 0.3s ease-in forwards;
+}
+@keyframes toastIn {
+  from { transform: translateX(100%); opacity: 0; }
+  to   { transform: translateX(0);    opacity: 1; }
+}
+@keyframes toastOut {
+  from { transform: translateX(0);    opacity: 1; }
+  to   { transform: translateX(100%); opacity: 0; }
+}
+
+/* Skeleton loader */
+.skeleton {
+  background: linear-gradient(90deg, #e2e8f0 25%, #f1f5f9 50%, #e2e8f0 75%);
+  background-size: 200% 100%;
+  animation: skeleton-pulse 1.5s ease-in-out infinite;
+  border-radius: 0.375rem;
+}
+.dark .skeleton {
+  background: linear-gradient(90deg, #334155 25%, #475569 50%, #334155 75%);
+  background-size: 200% 100%;
+}
+@keyframes skeleton-pulse {
+  0%   { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+/* Scrollbar */
+::-webkit-scrollbar { width: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #94a3b8; border-radius: 3px; }
+.dark ::-webkit-scrollbar-thumb { background: #64748b; }
+
