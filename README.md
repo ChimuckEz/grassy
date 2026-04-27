@@ -12,6 +12,7 @@ Built for plant lovers who want a simple, local-first tool — no cloud accounts
 - 🗂️ **Groups** — organize plants into labeled, color-coded groups
 - 📤 **CSV import** — bulk-import plants from spreadsheets; supports both Russian and English column headers (`культура` / `name`, `группа` / `group`)
 - 🖼️ **Media upload** — attach photos to plants
+- 📈 **Charts** — care activity visualized over time (Chart.js + Luxon)
 - 🐳 **Docker Compose** — one command to run the full stack locally
 
 ---
@@ -22,9 +23,9 @@ Built for plant lovers who want a simple, local-first tool — no cloud accounts
 |---|---|
 | Backend | Python, FastAPI, SQLModel, async SQLAlchemy |
 | Database | SQLite (dev) |
-| Frontend | Vanilla JS, HTML, CSS, Nginx |
+| Frontend | Alpine.js, Tailwind CSS, Chart.js, Luxon, Lucide icons |
 | Agent | Python |
-| Infrastructure | Docker, Docker Compose |
+| Infrastructure | Docker, Docker Compose, Nginx |
 
 ---
 
