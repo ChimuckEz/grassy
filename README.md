@@ -22,9 +22,9 @@ Built for plant lovers who want a simple, local-first tool — no cloud accounts
 |---|---|
 | Backend | Python, FastAPI, SQLModel, async SQLAlchemy |
 | Database | SQLite (dev) |
-| Frontend | React |
+| Frontend | Vanilla JS, HTML, CSS, Nginx |
 | Agent | Python |
-| Infrastructure | Docker, Docker Compose, Nginx |
+| Infrastructure | Docker, Docker Compose |
 
 ---
 
