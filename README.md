@@ -44,14 +44,23 @@ API docs (Swagger) at `http://localhost/api/docs`.
 
 ## Roadmap
 
+**UI & UX**
 - [ ] Add plants manually via UI form (currently import via CSV only)
 - [ ] Dark / light theme toggle
+- [ ] Plant search and filtering by group, status, or care type
+- [ ] Mobile-friendly responsive layout
+
+**Data & Sharing**
 - [ ] Export collection in multiple formats (JSON, CSV, PDF)
 - [ ] Shareable plant cards — generate a link to share a plant profile with other users
 - [ ] User authentication — multi-user support with personal collections
+
+**Notifications & Integrations**
 - [ ] Care reminders / notifications (watering schedule alerts)
-- [ ] Plant search and filtering by group, status, or care type
-- [ ] Mobile-friendly responsive layout
+- [ ] Messenger integrations — receive reminders and interact with your garden via Telegram, WhatsApp, or other messaging platforms
+
+**Internationalization**
+- [ ] i18n support — localization for multiple languages (EN, RU, and more)
 
 ---
 
